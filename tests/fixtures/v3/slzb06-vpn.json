@@ -1,0 +1,1 @@
+{"type":"off","wireguard":{"address":"","prefix":24,"privateKeySet":false,"publicKey":null,"presharedKeySet":false,"peerPublicKey":"","endpoint":"","port":51820,"pingIp":""},"status":{"wireguard":{"state":"disabled","handshake":null,"connects":0}}}

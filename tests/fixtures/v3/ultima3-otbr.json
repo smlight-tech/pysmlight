@@ -1,0 +1,1 @@
+{"active":false,"status":"idle","upS":3600,"restPort":8080,"settings":{"port":8080,"logLevel":0,"omrMode":0,"omrPrefix":"","omrPref":0,"nat64":true,"trel":false},"info":{"role":"leader","omrLocal":"fd3e:9a1b:2c4d:1::/64","omrFavored":"fd3e:9a1b:2c4d:1::/64","onLink":"fd00:abcd:1:2::/64","nat64":true},"thread":true}

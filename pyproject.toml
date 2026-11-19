@@ -113,6 +113,10 @@ exclude = [
 module = "aiohttp_sse_client2.*"
 ignore_missing_imports = true
 
+[[tool.mypy.overrides]]
+module = "yaml"  # scripts/v3_operations.py only, not a dependency
+ignore_missing_imports = true
+
 [tool.coverage.run]
 source = ["pysmlight"]
 omit = ["tests/*"]

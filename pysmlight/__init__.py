@@ -1,5 +1,6 @@
 __all__ = [
     "Api2",
+    "Api3",
     "CmdWrapper",
     "Firmware",
     "FirmwareCatalog",
@@ -12,12 +13,15 @@ __all__ = [
     "BleProxyClient",
     "BleProxyMode",
     "BleProxyProtocol",
+    "LiveClient",
+    "detect_api_version",
 ]
 
 from pysmlight.ble_proxy import BleProxyClient, BleProxyProtocol
 from pysmlight.catalog import FirmwareCatalog, FwChannel, FwMode
 from pysmlight.const import BleProxyMode
 from pysmlight.models import Radio, SettingsEvent
+from pysmlight.v3 import Api3, LiveClient, detect_api_version
 from pysmlight.web import Api2, CmdWrapper, Firmware, Info, Sensors
 
 try:
