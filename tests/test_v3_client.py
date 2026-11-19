@@ -11,7 +11,12 @@ import pytest
 
 from pysmlight import Api3, detect_api_version
 from pysmlight.const import Commands, Pages
-from pysmlight.exceptions import SmlightApiError, SmlightAuthError, SmlightError
+from pysmlight.exceptions import (
+    SmlightApiError,
+    SmlightAuthError,
+    SmlightConnectionError,
+    SmlightError,
+)
 from pysmlight.models import AmbilightPayload, BuzzerPayload, Firmware, IRPayload
 
 from . import load_fixture
@@ -43,8 +48,18 @@ async def test_detect_api_version(fake: FakeDevice) -> None:
         assert await detect_api_version(fake.host, session) == 2  # 404: API v2 only
         fake.answer("GET", "/api/v3/health", json={"ok": True})
         assert await detect_api_version(fake.host, session) == 2
+        # an older firmware answering every path with its page
+        fake.answer(
+            "GET", "/api/v3/health", body=b"<html></html>", content_type="text/html"
+        )
+        assert await detect_api_version(fake.host, session) == 2
         fake.answer("GET", "/api/v3/health", json={"ok": True, "fw": "v3.4.5"})
         assert await detect_api_version(fake.host, session) == 3
+    host = fake.host
+    await fake.close()
+    async with ClientSession() as session:
+        with pytest.raises(SmlightConnectionError):  # no answer is no API version
+            await detect_api_version(host, session)
 
 
 async def test_get_info_ultima3(fake: FakeDevice, api: Api3) -> None:

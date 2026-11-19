@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+import json
 import logging
 from typing import Any, Self
 
@@ -33,11 +34,17 @@ RADIO_COMMANDS: dict[Commands, str] = {
 
 
 async def detect_api_version(host: str, session: ClientSession) -> int:
-    """3 when the device answers API v3 (``GET /api/v3/health``), else 2."""
+    """3 when the device answers API v3 (``GET /api/v3/health``), else 2: an older firmware
+    refuses the path or answers it with something else (a page, text). A device that does not
+    answer at all raises :class:`pysmlight.exceptions.SmlightConnectionError`."""
     transport = Transport(host, session)
     try:
-        health = await transport.json("GET", "/api/v3/health", reauth=False)
+        resp = await transport.request("GET", "/api/v3/health", reauth=False)
     except SmlightApiError:
+        return 2
+    try:
+        health = json.loads(resp.body)
+    except ValueError:
         return 2
     return 3 if isinstance(health, dict) and isinstance(health.get("fw"), str) else 2
 
