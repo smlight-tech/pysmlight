@@ -9,7 +9,7 @@ from aiohttp import ClientSession, encode_basic_auth
 from aiohttp.client_exceptions import ClientConnectionError
 from awesomeversion import AwesomeVersion
 
-from .catalog import FirmwareCatalog, FwChannel, FwMode
+from .catalog import FirmwareCatalog, FwChannel, FwMode, ZbRadioVersion
 from .const import (
     PARAM_LIST,
     SEL_FW_CHANNEL,
@@ -212,6 +212,25 @@ class Api2(webClient):
             idx=idx,
             hw=hw,
             u_device=self.u_device,
+        )
+
+    async def get_zigbee_updates(
+        self,
+        channel: FwChannel | None,
+        *,
+        device: str | None,
+        radios: list[ZbRadioVersion],
+        hw: int | None = None,
+        allow_zerostack: bool = True,
+    ) -> dict[int, Firmware | None]:
+        """The firmware update of every radio given, in one request (FirmwareCatalog.get_zigbee_updates)"""
+        self.catalog.session = self.session
+        return await self.catalog.get_zigbee_updates(
+            channel,
+            device=device,
+            radios=radios,
+            hw=hw,
+            allow_zerostack=allow_zerostack,
         )
 
     async def get_page(self, page: Pages) -> dict | None:

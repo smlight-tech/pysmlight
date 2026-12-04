@@ -9,13 +9,14 @@ __all__ = [
     "Radio",
     "Sensors",
     "SettingsEvent",
+    "ZbRadioVersion",
     "BleProxyClient",
     "BleProxyMode",
     "BleProxyProtocol",
 ]
 
 from pysmlight.ble_proxy import BleProxyClient, BleProxyProtocol
-from pysmlight.catalog import FirmwareCatalog, FwChannel, FwMode
+from pysmlight.catalog import FirmwareCatalog, FwChannel, FwMode, ZbRadioVersion
 from pysmlight.const import BleProxyMode
 from pysmlight.models import Radio, SettingsEvent
 from pysmlight.web import Api2, CmdWrapper, Firmware, Info, Sensors

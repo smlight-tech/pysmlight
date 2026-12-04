@@ -20,6 +20,12 @@ class Firmware(DataClassDictMixin):
     dev: bool = False
     prod: bool = False
     baud: int | None = None
+    # zigbee firmware: the firmware's own version (SemVer, ZeroStack images), next to its date "rev"
+    semver: str | None = None
+    # zigbee firmware: a ZeroStack image (one image runs coordinator, router and Thread RCP)
+    zs: bool = False
+    # zigbee firmware: its family on the update server, 0 standard, 1 ZeroStack
+    family: int | None = None
 
     def __post_init__(self):
         # zigbee firmware match key attributes
@@ -29,6 +35,13 @@ class Firmware(DataClassDictMixin):
 
     def set_mode(self, mode):
         self.mode = mode
+
+    @property
+    def version_label(self) -> str | None:
+        """The version as shown: "1.0.1 (20261204)" with a semver, else ver."""
+        if self.semver and self.rev:
+            return f"{self.semver} ({self.rev})"
+        return self.ver
 
 
 FirmwareList = list[Firmware]

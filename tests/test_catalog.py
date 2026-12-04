@@ -7,15 +7,15 @@ from aiohttp.client_exceptions import ClientConnectionError
 from aresponses import ResponsesMockServer
 import pytest
 
-from pysmlight.catalog import FirmwareCatalog, FwChannel
+from pysmlight.catalog import FirmwareCatalog, FwChannel, ZbRadioVersion
 from pysmlight.exceptions import (
     SmlightCatalogError,
     SmlightConnectionError,
     SmlightError,
 )
-from pysmlight.models import Firmware
+from pysmlight.models import Firmware, Radio
 
-from . import load_fixture
+from . import load_fixture, zb_v3
 
 FW_HOST = "updates.smlight.tech"
 FW_PATH = "/services/api/slzb-06x-ota.php"
@@ -118,29 +118,26 @@ async def test_esp_request_and_channel_filter(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("channel", "ch"),
-    [("release", "1"), ("dev", None), ("any", None), (None, None)],
+    ("channel", "expected_count"),
+    [("release", 3), ("dev", 5), ("any", 5), (None, 5)],
 )
 async def test_zigbee_query_channel(
-    aresponses: ResponsesMockServer, channel: FwChannel | None, ch: str | None
+    aresponses: ResponsesMockServer, channel: FwChannel | None, expected_count: int
 ) -> None:
+    """Every radio's list in one request v3; the channel is filtered here (release: release entries only)."""
+
     async def handler(request):
-        expected = {
+        assert request.method == "GET"
+        assert dict(request.query) == {
             "type": "ZB",
-            "format": "slzb",
+            "v": "3",
             "device": "27",
-            "idx": "1",
             "hw": "171",
         }
-        if ch is not None:
-            expected["ch"] = ch
-        assert request.method == "GET"
-        assert dict(request.query) == expected
-        assert "curFw" not in request.query
         return aresponses.Response(
             status=200,
             headers={"Content-Type": "application/json"},
-            text=load_fixture("slzb-06-zb-fw.json"),
+            text=zb_v3({0: "slzb-06-zb2-fw.json", 1: "slzb-06-zb-fw.json"}),
         )
 
     aresponses.add(FW_HOST, FW_PATH, "GET", handler)
@@ -148,7 +145,200 @@ async def test_zigbee_query_channel(
         firmware = await catalog.get_firmware_version(
             channel, device="SLZB-Ultima3", mode="zigbee", idx=1, hw=171
         )
-    assert firmware is not None and len(firmware) == 5
+    assert firmware is not None and len(firmware) == expected_count
+    if channel == "release":
+        assert all(item.prod for item in firmware)
+
+
+@pytest.mark.asyncio
+async def test_zigbee_lists_one_request_for_every_radio(
+    aresponses: ResponsesMockServer,
+) -> None:
+    """The per radio calls of one update cycle ask the server once (the lists are kept zb_lists_ttl seconds)."""
+    aresponses.add(
+        FW_HOST,
+        FW_PATH,
+        "GET",
+        aresponses.Response(
+            status=200,
+            text=zb_v3({0: "slzb-06-zb-fw.json", 1: "slzb-06-zb2-fw.json"}),
+        ),
+    )
+    async with FirmwareCatalog() as catalog:
+        first = await catalog.get_firmware_version(
+            "any", device="SLZB-MR1", mode="zigbee", idx=0
+        )
+        second = await catalog.get_firmware_version(
+            "any", device="SLZB-MR1", mode="zigbee", idx=1
+        )
+        third = await catalog.get_firmware_version(
+            "any", device="SLZB-MR1", mode="zigbee", idx=2
+        )
+    assert (len(first), len(second), third) == (5, 9, [])
+    aresponses.assert_plan_strictly_followed()
+
+
+@pytest.mark.asyncio
+async def test_zigbee_lists_asked_again_after_ttl(
+    aresponses: ResponsesMockServer,
+) -> None:
+    for _ in range(2):
+        aresponses.add(
+            FW_HOST,
+            FW_PATH,
+            "GET",
+            aresponses.Response(status=200, text=zb_v3({0: "slzb-06-zb-fw.json"})),
+        )
+    async with FirmwareCatalog(zb_lists_ttl=0) as catalog:
+        for _ in range(2):
+            await catalog.get_firmware_version("any", device="SLZB-06M", mode="zigbee")
+    aresponses.assert_plan_strictly_followed()
+
+
+def test_zb_radio_version_slot() -> None:
+    """radio<idx> of a request v3: <families>:<type>:<version>[:<rev>]."""
+    # a radio of any firmware: its own or a newer ZeroStack image (the planned move), by its date
+    assert ZbRadioVersion(0, 0, "20240716").slot() == "0,1:0:20240716"
+    assert ZbRadioVersion(0, 0, 20240716).slot(allow_zerostack=False) == "0:0:20240716"
+    # a ZeroStack radio: by its semver (no "v", no build part) and its date
+    assert (
+        ZbRadioVersion(1, 0, "20261129", "v1.0.0+g337ce448", zerostack=True).slot()
+        == "1:0:1.0.0:20261129"
+    )
+    assert ZbRadioVersion(1, 0, None, "1.0.0", zerostack=True).slot() == "1:0:1.0.0"
+    # unknown or custom firmware: no version, the newest; a border router runs Thread RCP firmware
+    assert ZbRadioVersion(0, 0, "-1").slot() == "0,1:0:"
+    assert ZbRadioVersion(0, 8, None).slot() == "0,1:2:"
+    # a semver the server does not take: by date
+    assert (
+        ZbRadioVersion(1, 0, "20261129", "1.0 beta", zerostack=True).slot()
+        == "1:0:20261129"
+    )
+    # the radio of an Info: its index and mode must be known, never guessed
+    radio = Radio(chip_index=1, zb_type=1, zb_version="20240716")
+    assert ZbRadioVersion.from_radio(radio) == ZbRadioVersion(1, 1, "20240716")
+    for bad in (Radio(chip_index=None, zb_type=0), Radio(chip_index=0, zb_type=None)):
+        with pytest.raises(SmlightCatalogError, match="chip_index / zb_type"):
+            ZbRadioVersion.from_radio(bad)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("channel", "ch"),
+    [("release", "0"), ("dev", "1"), ("any", None), (None, None)],
+)
+async def test_zigbee_updates_one_request(
+    aresponses: ResponsesMockServer, channel: FwChannel | None, ch: str | None
+) -> None:
+    """Every radio's update in one request v3 with a slot per radio."""
+    zs = {
+        "type": 0,
+        "baud": 115200,
+        "prod": True,
+        "rev": "20261204",
+        "semver": "1.0.1",
+        "notes": "ZEROSTACK v1.0.1",
+        "link": "https://updates.example/zerostack-20261204.bin",
+        "zs": True,
+        "family": 1,
+    }
+
+    async def handler(request):
+        expected = {
+            "type": "ZB",
+            "v": "3",
+            "device": "27",
+            "hw": "104",
+            "radio0": "0,1:0:20250212",
+            "radio1": "1:0:1.0.0:20261129",
+        }
+        if ch is not None:
+            expected["ch"] = ch
+        assert dict(request.query) == expected
+        return aresponses.Response(
+            status=200,
+            text=zb_v3({0: [], 1: [zs]}, device="27"),
+        )
+
+    aresponses.add(FW_HOST, FW_PATH, "GET", handler)
+    async with FirmwareCatalog() as catalog:
+        updates = await catalog.get_zigbee_updates(
+            channel,
+            device="SLZB-Ultima3",
+            hw=104,
+            radios=[
+                ZbRadioVersion(0, 0, "20250212"),
+                ZbRadioVersion(1, 0, "20261129", "1.0.0", zerostack=True),
+            ],
+        )
+    assert updates[0] is None
+    fw = updates[1]
+    assert fw is not None
+    assert (fw.mode, fw.ver, fw.semver, fw.zs, fw.family, fw.dev) == (
+        "ZB",
+        "20261204",
+        "1.0.1",
+        True,
+        1,
+        False,
+    )
+    assert fw.version_label == "1.0.1 (20261204)"
+    assert fw.link == zs["link"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "radios",
+    [
+        '[{"idx": 0, "radio": "r0", "chip": null}]',  # no fw
+        '[{"idx": "0", "radio": "r0", "chip": null, "fw": []}]',  # idx not a number
+        '[{"idx": 0, "radio": "r0", "chip": null, "fw": ["x"]}]',  # an entry not an object
+        '[{"idx": 0, "fw": []}, {"idx": 0, "fw": []}]',  # a radio twice
+        '["r0"]',
+    ],
+)
+async def test_zigbee_broken_answer_raises(
+    aresponses: ResponsesMockServer, radios: str
+) -> None:
+    body = f'{{"v": 3, "device": "0", "hw": null, "radios": {radios}}}'
+    for _ in range(2):
+        aresponses.add(
+            FW_HOST, FW_PATH, "GET", aresponses.Response(status=200, text=body)
+        )
+    async with FirmwareCatalog() as catalog:
+        with pytest.raises(SmlightConnectionError, match="Unexpected firmware"):
+            await catalog.get_firmware_version("any", device="SLZB-06", mode="zigbee")
+        with pytest.raises(SmlightConnectionError, match="Unexpected firmware"):
+            await catalog.get_zigbee_updates(
+                "any", device="SLZB-06", radios=[ZbRadioVersion(0, 0, "20240716")]
+            )
+
+
+@pytest.mark.asyncio
+async def test_zigbee_updates_radio_not_asked_raises(
+    aresponses: ResponsesMockServer,
+) -> None:
+    aresponses.add(
+        FW_HOST, FW_PATH, "GET", aresponses.Response(status=200, text=zb_v3({1: []}))
+    )
+    async with FirmwareCatalog() as catalog:
+        with pytest.raises(SmlightConnectionError, match="not asked for"):
+            await catalog.get_zigbee_updates(
+                "any", device="SLZB-06", radios=[ZbRadioVersion(0, 0, "20240716")]
+            )
+
+
+@pytest.mark.asyncio
+async def test_zigbee_updates_slot_error_is_no_update(
+    aresponses: ResponsesMockServer,
+) -> None:
+    body = '{"v": 3, "device": "0", "hw": null, "radios": [{"idx": 0, "radio": "r0", "chip": null, "fw": [], "error": "format"}]}'
+    aresponses.add(FW_HOST, FW_PATH, "GET", aresponses.Response(status=200, text=body))
+    async with FirmwareCatalog() as catalog:
+        updates = await catalog.get_zigbee_updates(
+            "release", device="SLZB-06", radios=[ZbRadioVersion(0, 0, "20240716")]
+        )
+    assert updates == {0: None}
 
 
 @pytest.mark.asyncio
@@ -163,16 +353,11 @@ async def test_zigbee_type_filter_is_client_side(
     expected_type: int,
 ) -> None:
     async def handler(request):
-        assert dict(request.query) == {
-            "type": "ZB",
-            "format": "slzb",
-            "device": "27",
-            "idx": "0",
-        }
+        assert dict(request.query) == {"type": "ZB", "v": "3", "device": "27"}
         return aresponses.Response(
             status=200,
             headers={"Content-Type": "application/json"},
-            text=load_fixture("slzb-06-zb-fw.json"),
+            text=zb_v3({0: "slzb-06-zb-fw.json"}),
         )
 
     aresponses.add(FW_HOST, FW_PATH, "GET", handler)
@@ -187,7 +372,9 @@ async def test_zigbee_type_filter_is_client_side(
 
 @pytest.mark.asyncio
 async def test_zigbee_empty_list_returns_empty(aresponses: ResponsesMockServer) -> None:
-    aresponses.add(FW_HOST, FW_PATH, "GET", aresponses.Response(status=200, text="[]"))
+    aresponses.add(
+        FW_HOST, FW_PATH, "GET", aresponses.Response(status=200, text=zb_v3({}))
+    )
     async with FirmwareCatalog() as catalog:
         assert (
             await catalog.get_firmware_version(
@@ -202,6 +389,9 @@ async def test_zigbee_empty_list_returns_empty(aresponses: ResponsesMockServer) 
     ("mode", "device", "body"),
     [
         ("zigbee", "SLZB-06M", '{"fw": []}'),
+        # the answer of an update server without requests v3
+        ("zigbee", "SLZB-06M", "[]"),
+        ("zigbee", "SLZB-06M", '{"v": 2, "radios": []}'),
         ("esp32", None, "[]"),
         ("esp32", None, "{}"),
     ],

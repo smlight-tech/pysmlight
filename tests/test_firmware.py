@@ -7,7 +7,7 @@ import pytest
 from pysmlight import Api2, Firmware, FirmwareCatalog
 from pysmlight.const import Actions
 
-from . import load_fixture
+from . import load_fixture, zb_v3
 
 host = "slzb-06.local"
 
@@ -175,7 +175,7 @@ async def test_info_get_firmware_zb(aresponses: ResponsesMockServer) -> None:
         aresponses.Response(
             status=200,
             headers={"Content-Type": "application/json"},
-            text=load_fixture("slzb-06-zb-fw.json"),
+            text=zb_v3({0: "slzb-06-zb-fw.json"}),
         ),
     )
     async with ClientSession() as session:
@@ -199,7 +199,7 @@ async def test_info_get_firmware_zb_filtered(aresponses: ResponsesMockServer) ->
         aresponses.Response(
             status=200,
             headers={"Content-Type": "application/json"},
-            text=load_fixture("slzb-06-zb-fw.json"),
+            text=zb_v3({0: "slzb-06-zb-fw.json"}),
         ),
     )
     async with ClientSession() as session:
@@ -226,7 +226,7 @@ async def test_info_get_firmware_zb2(aresponses: ResponsesMockServer) -> None:
         aresponses.Response(
             status=200,
             headers={"Content-Type": "application/json"},
-            text=load_fixture("slzb-06-zb2-fw.json"),
+            text=zb_v3({0: "slzb-06-zb-fw.json", 1: "slzb-06-zb2-fw.json"}),
         ),
     )
     async with ClientSession() as session:
@@ -319,26 +319,17 @@ async def test_info_get_firmware_espu(aresponses: ResponsesMockServer) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("channel", "ch"), [("release", "1"), ("dev", None)])
+@pytest.mark.parametrize(("channel", "count"), [("release", 3), ("dev", 5)])
 async def test_api2_zigbee_channel_passthrough(
-    aresponses: ResponsesMockServer, channel: str, ch: str | None
+    aresponses: ResponsesMockServer, channel: str, count: int
 ) -> None:
     async def handler(request):
-        expected = {
-            "type": "ZB",
-            "format": "slzb",
-            "device": "0",
-            "idx": "0",
-        }
-        if ch is not None:
-            expected["ch"] = ch
         assert request.method == "GET"
-        assert dict(request.query) == expected
-        assert "curFw" not in request.query
+        assert dict(request.query) == {"type": "ZB", "v": "3", "device": "0"}
         return aresponses.Response(
             status=200,
             headers={"Content-Type": "application/json"},
-            text=load_fixture("slzb-06-zb-fw.json"),
+            text=zb_v3({0: "slzb-06-zb-fw.json"}),
         )
 
     aresponses.add(
@@ -350,22 +341,17 @@ async def test_api2_zigbee_channel_passthrough(
             channel, device="SLZB-06", mode="zigbee"
         )
     assert firmware is not None
-    assert len(firmware) == 5
+    assert len(firmware) == count
 
 
 @pytest.mark.asyncio
 async def test_api2_zigbee_type_filter(aresponses: ResponsesMockServer) -> None:
     async def handler(request):
-        assert dict(request.query) == {
-            "type": "ZB",
-            "format": "slzb",
-            "device": "0",
-            "idx": "0",
-        }
+        assert dict(request.query) == {"type": "ZB", "v": "3", "device": "0"}
         return aresponses.Response(
             status=200,
             headers={"Content-Type": "application/json"},
-            text=load_fixture("slzb-06-zb-fw.json"),
+            text=zb_v3({0: "slzb-06-zb-fw.json"}),
         )
 
     aresponses.add(
@@ -384,14 +370,8 @@ async def test_api2_zigbee_type_filter(aresponses: ResponsesMockServer) -> None:
 @pytest.mark.asyncio
 async def test_info_get_firmware_none(aresponses: ResponsesMockServer) -> None:
     async def handler(request):
-        assert dict(request.query) == {
-            "type": "ZB",
-            "format": "slzb",
-            "device": "0",
-            "idx": "0",
-            "ch": "1",
-        }
-        return aresponses.Response(status=200, text="[]")
+        assert dict(request.query) == {"type": "ZB", "v": "3", "device": "0"}
+        return aresponses.Response(status=200, text=zb_v3({0: []}))
 
     aresponses.add(
         "updates.smlight.tech", "/services/api/slzb-06x-ota.php", "GET", handler
@@ -410,16 +390,14 @@ async def test_api2_zigbee_hw_passthrough(aresponses: ResponsesMockServer) -> No
         assert request.method == "GET"
         assert dict(request.query) == {
             "type": "ZB",
-            "format": "slzb",
+            "v": "3",
             "device": "27",
-            "idx": "1",
             "hw": "171",
-            "ch": "1",
         }
         return aresponses.Response(
             status=200,
             headers={"Content-Type": "application/json"},
-            text=load_fixture("slzb-06-zb-fw.json"),
+            text=zb_v3({0: [], 1: "slzb-06-zb-fw.json"}),
         )
 
     aresponses.add(
@@ -431,7 +409,7 @@ async def test_api2_zigbee_hw_passthrough(aresponses: ResponsesMockServer) -> No
             "release", device="SLZB-Ultima3", mode="zigbee", idx=1, hw=171
         )
     assert firmware is not None
-    assert len(firmware) == 5
+    assert len(firmware) == 3  # release entries only
 
 
 @pytest.mark.asyncio
