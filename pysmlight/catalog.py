@@ -162,7 +162,8 @@ class FirmwareCatalog:
         if hw is not None:
             params["hw"] = str(hw)
         if channel == "release":
-            params["ch"] = "1"
+            # Catalog channels use 0 for production, unlike SEL_FW_CHANNEL.
+            params["ch"] = "0"
         return params
 
     async def _fetch(self, params: dict[str, str]) -> Any:

@@ -319,7 +319,7 @@ async def test_info_get_firmware_espu(aresponses: ResponsesMockServer) -> None:
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize(("channel", "ch"), [("release", "1"), ("dev", None)])
+@pytest.mark.parametrize(("channel", "ch"), [("release", "0"), ("dev", None)])
 async def test_api2_zigbee_channel_passthrough(
     aresponses: ResponsesMockServer, channel: str, ch: str | None
 ) -> None:
@@ -389,7 +389,7 @@ async def test_info_get_firmware_none(aresponses: ResponsesMockServer) -> None:
             "format": "slzb",
             "device": "0",
             "idx": "0",
-            "ch": "1",
+            "ch": "0",
         }
         return aresponses.Response(status=200, text="[]")
 
@@ -414,7 +414,7 @@ async def test_api2_zigbee_hw_passthrough(aresponses: ResponsesMockServer) -> No
             "device": "27",
             "idx": "1",
             "hw": "171",
-            "ch": "1",
+            "ch": "0",
         }
         return aresponses.Response(
             status=200,

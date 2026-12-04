@@ -1,5 +1,6 @@
 """Tests for firmware catalog requests and response parsing."""
 
+import json
 from unittest.mock import patch
 
 from aiohttp import ClientSession
@@ -119,7 +120,7 @@ async def test_esp_request_and_channel_filter(
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("channel", "ch"),
-    [("release", "1"), ("dev", None), ("any", None), (None, None)],
+    [("release", "0"), ("dev", None), ("any", None), (None, None)],
 )
 async def test_zigbee_query_channel(
     aresponses: ResponsesMockServer, channel: FwChannel | None, ch: str | None
@@ -132,15 +133,20 @@ async def test_zigbee_query_channel(
             "idx": "1",
             "hw": "171",
         }
+        assert request.method == "GET"
         if ch is not None:
             expected["ch"] = ch
-        assert request.method == "GET"
         assert dict(request.query) == expected
-        assert "curFw" not in request.query
+        # The catalog returns a different list depending on the wire channel.
+        manifest = json.loads(load_fixture("slzb-06-zb-fw.json"))
+        if request.query.get("ch") == "0":
+            manifest = [item for item in manifest if item.get("prod", False)]
+        elif request.query.get("ch") == "1":
+            manifest = [item for item in manifest if not item.get("prod", False)]
         return aresponses.Response(
             status=200,
             headers={"Content-Type": "application/json"},
-            text=load_fixture("slzb-06-zb-fw.json"),
+            text=json.dumps(manifest),
         )
 
     aresponses.add(FW_HOST, FW_PATH, "GET", handler)
@@ -148,7 +154,10 @@ async def test_zigbee_query_channel(
         firmware = await catalog.get_firmware_version(
             channel, device="SLZB-Ultima3", mode="zigbee", idx=1, hw=171
         )
-    assert firmware is not None and len(firmware) == 5
+    assert firmware is not None
+    assert [item.prod for item in firmware] == (
+        [True, True, True] if channel == "release" else [False, False, True, True, True]
+    )
 
 
 @pytest.mark.asyncio
