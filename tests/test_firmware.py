@@ -440,3 +440,86 @@ async def test_mr3u_device_id() -> None:
     from pysmlight.const import Devices
 
     assert Devices.get("SLZB-MR3U") == 23
+
+
+@pytest.mark.asyncio
+async def test_api2_firmware_etag_conditional_requests(
+    aresponses: ResponsesMockServer,
+) -> None:
+    """Test Api2.get_firmware_version sends If-None-Match and isolates ESP/ESPs3/ZB."""
+    routes: dict[tuple[tuple[str, str], ...], tuple[str, str]] = {
+        (("type", "ESP"),): ('W/"esp-etag"', load_fixture("slzb-06-esp-fw.json")),
+        (("type", "ESPs3"),): ('W/"esps3-etag"', load_fixture("slzb-06U-esp-fw.json")),
+        (
+            ("device", "1"),
+            ("format", "slzb"),
+            ("idx", "0"),
+            ("type", "ZB"),
+        ): ('W/"zb-etag"', load_fixture("slzb-06-zb-fw.json")),
+    }
+    seen_requests: list[tuple[str, str | None, int]] = []
+
+    async def ota_handler(request):
+        query_key = tuple(sorted(request.query.items()))
+        etag, body = routes[query_key]
+        inm = request.headers.get("If-None-Match")
+        if inm == etag:
+            seen_requests.append((request.query["type"], inm, 304))
+            return aresponses.Response(status=304)
+        seen_requests.append((request.query["type"], inm, 200))
+        return aresponses.Response(
+            status=200,
+            headers={"Content-Type": "application/json", "Etag": etag},
+            text=body,
+        )
+
+    aresponses.add(
+        "updates.smlight.tech",
+        "/services/api/slzb-06x-ota.php",
+        "GET",
+        ota_handler,
+        repeat=aresponses.INFINITY,
+    )
+    aresponses.add(
+        host,
+        "/ha_info",
+        "GET",
+        aresponses.Response(
+            status=200,
+            headers={"Content-Type": "application/json"},
+            text=load_fixture("slzb-ultima-info.json"),
+        ),
+    )
+
+    async with ClientSession() as session:
+        client = Api2(host, session=session)
+        esp_first = await client.get_firmware_version("release", device="SLZB-06")
+        esp_second = await client.get_firmware_version("release", device="SLZB-06")
+        zb_first = await client.get_firmware_version(
+            "any", device="SLZB-06M", mode="zigbee"
+        )
+        zb_second = await client.get_firmware_version(
+            "any", device="SLZB-06M", mode="zigbee"
+        )
+        info = await client.get_info()
+        assert info.u_device is True
+        esps3_first = await client.get_firmware_version("release", device=info.model)
+        esps3_second = await client.get_firmware_version("release", device=info.model)
+
+    assert seen_requests == [
+        ("ESP", None, 200),
+        ("ESP", 'W/"esp-etag"', 304),
+        ("ZB", None, 200),
+        ("ZB", 'W/"zb-etag"', 304),
+        ("ESPs3", None, 200),
+        ("ESPs3", 'W/"esps3-etag"', 304),
+    ]
+    assert esp_second == esp_first
+    assert len(esp_second) == 3
+    assert all(item.mode == "ESP" for item in esp_second)
+    assert zb_second == zb_first
+    assert len(zb_second) == 5
+    assert esps3_second == esps3_first
+    assert len(esps3_second) == 3
+    assert all(item.mode == "ESPs3" for item in esps3_second)
+    assert [item.ver for item in esps3_second] != [item.ver for item in esp_second]
